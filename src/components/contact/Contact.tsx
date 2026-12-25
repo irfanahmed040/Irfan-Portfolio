@@ -1,13 +1,18 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
 import { identity } from "@/data/profile";
 import Magnetic from "@/components/ui/Magnetic";
-import GlitchText from "@/components/ui/GlitchText";
+import Roll from "@/components/ui/Roll";
+import { gsap, useGSAP, SplitText, MQ, rand } from "@/lib/gsap";
 
 export default function Contact() {
+  const root = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
+  // the page is built ahead of time: start from a fixed year, then take the
+  // visitor's, so server and client render the same text
+  const [year, setYear] = useState(2026);
+  useEffect(() => setYear(new Date().getFullYear()), []);
 
   const copyEmail = async () => {
     try {
@@ -15,120 +20,164 @@ export default function Contact() {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      // clipboard unavailable — mailto link still works
+      // clipboard unavailable: the mailto link still works
     }
   };
 
+  // the finale pulls back: the last line starts as giant letters filling the
+  // frame and shrinks into place, then the channel opens piece by piece
+  // (email, buttons, footer), while the red light swells behind it
+  useGSAP(
+    () => {
+      const el = root.current!;
+      const title = el.querySelector<HTMLElement>(".ct-t")!;
+      const mm = gsap.matchMedia();
+      mm.add({ desktop: MQ.desktop, motion: MQ.motion }, (ctx) => {
+        const { desktop, motion } = ctx.conditions as { desktop: boolean; motion: boolean };
+        if (!motion) return;
+        const k = desktop ? 1 : 0.45;
+
+        const split = SplitText.create(title, {
+          type: "words,chars",
+          wordsClass: "ct-wd",
+          charsClass: "ct-ch",
+          autoSplit: true,
+          onSplit: (self) =>
+            gsap.fromTo(
+              self.chars,
+              {
+                scale: (i: number) => 2.4 + rand(i, 31) * 3.6 * k,
+                x: (i: number) => (rand(i, 32) - 0.5) * 1100 * k,
+                y: (i: number) => (rand(i, 33) - 0.5) * 520 * k,
+                rotation: (i: number) => (rand(i, 34) - 0.5) * 70,
+                opacity: 0,
+                transformOrigin: "50% 60%",
+              },
+              {
+                scale: 1,
+                x: 0,
+                y: 0,
+                rotation: 0,
+                opacity: 1,
+                ease: "power3.out",
+                stagger: (i: number) => rand(i, 35) * 0.35,
+                scrollTrigger: { trigger: title, start: "top 100%", end: "top 34%", scrub: 0.8 },
+              },
+            ),
+        });
+
+        const q = (s: string) => Array.from(el.querySelectorAll<HTMLElement>(s));
+        gsap
+          .timeline({
+            scrollTrigger: { trigger: el, start: "top 72%", end: "top 10%", scrub: 0.7 },
+          })
+          .fromTo(q(".ct-k"), { x: -160 * k, opacity: 0 }, { x: 0, opacity: 1, ease: "power3.out", duration: 0.3 }, 0)
+          .fromTo(
+            q(".ct-email"),
+            { yPercent: 120, rotationX: -75, opacity: 0, transformPerspective: 800, transformOrigin: "50% 100%" },
+            { yPercent: 0, rotationX: 0, opacity: 1, ease: "power3.out", duration: 0.34 },
+            0.26,
+          )
+          .fromTo(q(".ct-copy"), { x: 60 * k, opacity: 0 }, { x: 0, opacity: 1, ease: "power3.out", duration: 0.28 }, 0.38)
+          .fromTo(
+            q(".ct-links .btn"),
+            { y: 80 * k, rotation: (i: number) => (i - 1) * 12, opacity: 0 },
+            { y: 0, rotation: 0, opacity: 1, ease: "back.out(1.4)", duration: 0.3, stagger: 0.08 },
+            0.5,
+          )
+          .fromTo(q(".ct-foot"), { y: 40, opacity: 0 }, { y: 0, opacity: 1, ease: "power2.out", duration: 0.25 }, 0.78);
+
+        gsap.fromTo(
+          q(".ct-glow"),
+          { scale: 0.55, opacity: 0 },
+          {
+            scale: 1,
+            opacity: 1,
+            ease: "none",
+            scrollTrigger: { trigger: el, start: "top bottom", end: "center center", scrub: true },
+          },
+        );
+        return () => split.revert();
+      });
+    },
+    { scope: root },
+  );
+
   return (
-    <section
-      id="contact"
-      className="relative flex min-h-[85svh] flex-col justify-center overflow-hidden px-6 py-16 md:px-10"
-    >
-      {/* backdrop glow */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute left-1/2 top-1/2 size-[60vw] -translate-x-1/2 -translate-y-1/2 rounded-full bg-coral/[0.05] blur-[120px]"
-      />
+    <section id="contact" ref={root} className="ct" data-glow>
+      <div className="ct-glow" aria-hidden="true" />
 
-      <div className="relative mx-auto w-full max-w-6xl">
-        <motion.p
-          initial={{ opacity: 0, y: 12 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.5 }}
-          className="mb-6 font-mono text-xs tracking-[0.25em] text-coral uppercase"
-        >
-          {"//"} 05 — open channel
-        </motion.p>
+      <div className="sec-in relative w-full">
+        <p className="sh-k ct-k">
+          <i aria-hidden="true" />
+          <b>05</b> — open channel
+        </p>
 
-        <motion.h2
-          initial={{ opacity: 0, y: 30 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-          className="font-display text-[clamp(2.6rem,8vw,7rem)] font-bold leading-[1.02] tracking-tight text-ink"
-        >
-          <GlitchText text="Looking for a" auto />
-          <br />
-          <span className="text-coral">junior AI engineer?</span>
-        </motion.h2>
+        <h2 className="ct-t" data-skew>
+          <span>Looking for a</span>
+          <span className="is-red">junior AI engineer?</span>
+        </h2>
 
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.6, delay: 0.15 }}
-          className="mt-12"
-        >
+        <div className="ct-mail">
           <Magnetic strength={0.2}>
-            <a
-              href={`mailto:${identity.email}`}
-              className="inline-block break-all font-mono text-lg text-ink underline decoration-coral/40 decoration-2 underline-offset-8 transition-colors hover:text-coral sm:text-2xl md:text-3xl"
-            >
+            <a href={`mailto:${identity.email}`} className="ct-email" data-focus="Email">
               {identity.email}
             </a>
           </Magnetic>
-          <button
-            onClick={copyEmail}
-            className="ml-5 rounded-full border border-line px-4 py-1.5 font-mono text-xs text-muted transition-colors hover:border-coral hover:text-coral"
-          >
-            {copied ? "copied ✓" : "copy"}
+          <button type="button" onClick={copyEmail} className="btn ct-copy" aria-live="polite">
+            <Roll>{copied ? "Copied ✓" : "Copy"}</Roll>
           </button>
-        </motion.div>
+        </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.6, delay: 0.28 }}
-          className="mt-14 flex flex-wrap items-center gap-4"
-        >
+        <div className="ct-links">
           <Magnetic>
             <a
               href={identity.socials.github}
               target="_blank"
-              rel="noreferrer"
-              className="inline-block rounded-full border border-line px-6 py-3 font-mono text-sm text-ink transition-colors hover:border-coral hover:text-coral"
+              rel="noopener noreferrer"
+              className="btn"
             >
-              github ↗
+              <Roll>GitHub</Roll>{" "}
+              <span className="arw arw-ne" aria-hidden="true">
+                ↗
+              </span>
             </a>
           </Magnetic>
           <Magnetic>
             <a
               href={identity.socials.linkedin}
               target="_blank"
-              rel="noreferrer"
-              className="inline-block rounded-full border border-line px-6 py-3 font-mono text-sm text-ink transition-colors hover:border-coral hover:text-coral"
+              rel="noopener noreferrer"
+              className="btn"
             >
-              linkedin ↗
+              <Roll>LinkedIn</Roll>{" "}
+              <span className="arw arw-ne" aria-hidden="true">
+                ↗
+              </span>
             </a>
           </Magnetic>
           <Magnetic>
             <a
               href={identity.resume}
               target="_blank"
-              rel="noreferrer"
-              className="inline-block rounded-full bg-coral px-6 py-3 font-mono text-sm font-semibold text-base transition-colors hover:bg-ink"
+              rel="noopener noreferrer"
+              className="btn btn-solid"
             >
-              resume.pdf ↓
+              <Roll>Resume.pdf</Roll>{" "}
+              <span className="arw arw-s" aria-hidden="true">
+                ↓
+              </span>
             </a>
           </Magnetic>
-        </motion.div>
-      </div>
-
-      {/* footer */}
-      <footer className="relative mx-auto mt-16 w-full max-w-6xl border-t border-line pt-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 font-mono text-[11px] text-muted">
-          <p>
-            designed &amp; built by {identity.name} · © {new Date().getFullYear()}
-          </p>
-          <p>
-            {identity.location} · press{" "}
-            <kbd className="rounded border border-line px-1.5 py-0.5 text-coral">`</kbd>{" "}
-            for terminal
-          </p>
         </div>
-      </footer>
+
+        <footer className="ct-foot">
+          <p>
+            Designed &amp; built by {identity.name} · © {year}
+          </p>
+          <p>{identity.location}</p>
+        </footer>
+      </div>
     </section>
   );
 }

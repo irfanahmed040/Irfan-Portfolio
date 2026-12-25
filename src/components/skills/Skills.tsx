@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { useMemo, useRef, useState } from "react";
 import { skills, identity } from "@/data/profile";
-import SectionHeading from "@/components/ui/SectionHeading";
+import { gsap, useGSAP, ScrollTrigger, MQ, rand } from "@/lib/gsap";
+import SectionHead from "@/components/ui/SectionHead";
 
 type Node = {
   x: number;
@@ -105,194 +105,302 @@ function layout() {
   return { hubs, nodes };
 }
 
+/** The graph shows from 768px up; below that the clusters are chip lists. */
+const GRAPH = "(min-width: 768px) and (prefers-reduced-motion: no-preference)";
+const LIST = "(max-width: 767.98px) and (prefers-reduced-motion: no-preference)";
+
+/**
+ * The skill graph bursts out of its core as it scrolls in: the whole graph
+ * spins into place while the core lights, edges shoot out to each cluster,
+ * the clusters fly out along them, and every tool flies out of its cluster.
+ * Then it keeps turning slowly while you pass. On phones the chips of each
+ * cluster spin in instead.
+ */
 export default function Skills() {
-  const reduced = useReducedMotion();
+  const root = useRef<HTMLElement>(null);
   const [active, setActive] = useState<string | null>(null);
   const { hubs, nodes } = useMemo(layout, []);
 
   const dim = (cluster: string) => active !== null && active !== cluster;
+  const hubOf = (node: Node) => hubs.find((h) => h.name === node.cluster)!;
+
+  useGSAP(
+    () => {
+      const el = root.current!;
+      const mm = gsap.matchMedia();
+
+      mm.add({ pin: MQ.desktopTall, graph: GRAPH }, (ctx) => {
+        const { pin, graph: on } = ctx.conditions as { pin: boolean; graph: boolean };
+        if (!on) return;
+        const q = (s: string) => Array.from(el.querySelectorAll<SVGElement>(s));
+        const graph = el.querySelector<HTMLElement>(".sk-graph")!;
+        const origin = `${CX} ${CY}`;
+        const from = nodes.map(hubOf);
+        const doc = document.documentElement;
+        const cssPx = (v: string) => parseFloat(getComputedStyle(doc).getPropertyValue(v)) || 0;
+        // desktop: the graph (sized to fit the screen) holds still between
+        // the bars while it bursts; elsewhere it bursts as its core comes up
+        const st: ScrollTrigger.Vars = pin
+          ? {
+              trigger: graph,
+              start: () => `center ${(cssPx("--nav-h") + window.innerHeight - cssPx("--hud-h")) / 2}px`,
+              end: "+=95%",
+              pin: true,
+              scrub: 0.8,
+              invalidateOnRefresh: true,
+              refreshPriority: 1,
+            }
+          : { trigger: graph, start: "top 70%", end: "center 52%", scrub: 0.8 };
+
+        gsap
+          .timeline({ scrollTrigger: st })
+          .fromTo(
+            q(".sk-world"),
+            { rotation: -44, scale: 0.7, svgOrigin: origin },
+            { rotation: 0, scale: 1, svgOrigin: origin, ease: "power2.out", duration: 1 },
+            0,
+          )
+          .fromTo(
+            q(".sk-core"),
+            { scale: 0.5, svgOrigin: origin },
+            { scale: 1, svgOrigin: origin, ease: "back.out(2.2)", duration: 0.28 },
+            0,
+          )
+          .fromTo(
+            q(".sk-e1"),
+            { attr: { x2: CX, y2: CY } },
+            {
+              attr: { x2: (i: number) => hubs[i].x, y2: (i: number) => hubs[i].y },
+              ease: "power3.out",
+              duration: 0.34,
+              stagger: 0.045,
+            },
+            0.12,
+          )
+          .fromTo(
+            q(".sk-hub"),
+            {
+              x: (i: number) => CX - hubs[i].x,
+              y: (i: number) => CY - hubs[i].y,
+              scale: 0.2,
+              opacity: 0,
+              transformOrigin: "50% 50%",
+            },
+            { x: 0, y: 0, scale: 1, opacity: 1, ease: "power3.out", duration: 0.34, stagger: 0.045 },
+            0.12,
+          )
+          .fromTo(
+            q(".sk-e2"),
+            { attr: { x2: (i: number) => from[i].x, y2: (i: number) => from[i].y } },
+            {
+              attr: { x2: (i: number) => nodes[i].x, y2: (i: number) => nodes[i].y },
+              ease: "power3.out",
+              duration: 0.3,
+              stagger: (i: number) => rand(i, 21) * 0.3,
+            },
+            0.42,
+          )
+          .fromTo(
+            q(".sk-node"),
+            {
+              x: (i: number) => from[i].x - nodes[i].x,
+              y: (i: number) => from[i].y - nodes[i].y,
+              opacity: 0,
+            },
+            {
+              x: 0,
+              y: 0,
+              opacity: 1,
+              ease: "power3.out",
+              duration: 0.3,
+              stagger: (i: number) => rand(i, 21) * 0.3,
+            },
+            0.42,
+          );
+
+        // ...and drifts round a few degrees as the section leaves
+        gsap.fromTo(
+          q(".sk-drift"),
+          { rotation: 0, svgOrigin: origin },
+          {
+            rotation: 7,
+            svgOrigin: origin,
+            ease: "none",
+            scrollTrigger: { trigger: el, start: "bottom bottom", end: "bottom top", scrub: true },
+          },
+        );
+      });
+
+      mm.add(LIST, () => {
+        gsap.utils.toArray<HTMLElement>(".sk-chips", el).forEach((list) =>
+          gsap.fromTo(
+            list.children,
+            {
+              y: 26,
+              rotation: (i: number) => (rand(i, 22) - 0.5) * 28,
+              scale: 0.6,
+              opacity: 0,
+            },
+            {
+              y: 0,
+              rotation: 0,
+              scale: 1,
+              opacity: 1,
+              ease: "back.out(1.6)",
+              stagger: 0.04,
+              scrollTrigger: { trigger: list, start: "top 92%", end: "top 62%", scrub: 0.6 },
+            },
+          ),
+        );
+      });
+    },
+    { scope: root },
+  );
 
   return (
-    <section id="skills" className="mx-auto max-w-6xl px-6 py-14 md:px-10 md:py-20">
-      <SectionHeading index="04" label="the toolchain" title="Skill Graph" />
+    <section id="skills" ref={root} className="sec">
+      <div className="sec-in">
+        <SectionHead index="04" label="the toolchain" title="Skill Graph" chars="scatter" />
 
-      {/* ── desktop: constellation ── */}
-      <div className="relative hidden md:block">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute left-1/2 top-1/2 size-[46rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-coral/[0.04] blur-[100px]"
-        />
-        <p className="pointer-events-none absolute left-0 top-0 font-mono text-[11px] text-muted">
-          hover a cluster to isolate it
-        </p>
-        <svg
-          viewBox="0 0 1000 800"
-          className="w-full overflow-visible"
-          role="img"
-          aria-label="Skill graph: clusters of tools connected to a central node"
-          onMouseLeave={() => setActive(null)}
-        >
-          {/* edges: core → hubs */}
-          {hubs.map((hub, i) => (
-            <motion.line
-              key={`core-${hub.name}`}
-              x1={CX}
-              y1={CY}
-              x2={hub.x}
-              y2={hub.y}
-              stroke="var(--color-coral)"
-              strokeWidth={1}
-              initial={reduced ? false : { pathLength: 0 }}
-              whileInView={{ pathLength: 1 }}
-              viewport={{ once: true, margin: "-10%" }}
-              transition={{ duration: 0.9, delay: i * 0.08 }}
-              style={{ opacity: dim(hub.name) ? 0.04 : 0.22 }}
-              className="transition-opacity duration-300"
-            />
-          ))}
-          {/* edges: hub → items */}
-          {nodes.map((node, i) => {
-            const hub = hubs.find((h) => h.name === node.cluster)!;
-            return (
-              <motion.line
-                key={`edge-${node.cluster}-${node.label}`}
-                x1={hub.x}
-                y1={hub.y}
-                x2={node.x}
-                y2={node.y}
-                stroke="#8f8f9f"
-                strokeWidth={0.6}
-                initial={reduced ? false : { pathLength: 0 }}
-                whileInView={{ pathLength: 1 }}
-                viewport={{ once: true, margin: "-10%" }}
-                transition={{ duration: 0.7, delay: 0.4 + i * 0.015 }}
-                style={{ opacity: dim(node.cluster) ? 0.03 : 0.16 }}
-                className="transition-opacity duration-300"
-              />
-            );
-          })}
-
-          {/* core */}
-          <motion.g
-            initial={reduced ? false : { scale: 0, opacity: 0 }}
-            whileInView={{ scale: 1, opacity: 1 }}
-            viewport={{ once: true, margin: "-10%" }}
-            transition={{ type: "spring", stiffness: 200, damping: 16 }}
+        {/* desktop: constellation */}
+        <div className="sk-graph">
+          <p className="sk-hint">Hover a cluster to isolate it</p>
+          <svg
+            viewBox="0 0 1000 800"
+            className="sk-svg"
+            role="img"
+            aria-label="Skill graph: clusters of tools connected to a central node"
+            onMouseLeave={() => setActive(null)}
           >
-            <circle cx={CX} cy={CY} r={30} fill="var(--color-panel-2)" stroke="var(--color-coral)" strokeWidth={1.2} />
-            <circle cx={CX} cy={CY} r={38} fill="none" stroke="var(--color-coral)" strokeWidth={0.5} opacity={0.35}>
-              {!reduced && (
-                <animate attributeName="r" values="34;44;34" dur="3.4s" repeatCount="indefinite" />
-              )}
-              {!reduced && (
-                <animate attributeName="opacity" values="0.35;0.05;0.35" dur="3.4s" repeatCount="indefinite" />
-              )}
-            </circle>
-            <text
-              x={CX}
-              y={CY + 5}
-              textAnchor="middle"
-              className="fill-ink font-mono"
-              fontSize={15}
-              fontWeight={700}
-            >
-              {identity.initials}
-            </text>
-          </motion.g>
+            {/* the outer group carries the burst, the inner one the drift */}
+            <g className="sk-world">
+              <g className="sk-drift">
+                {/* edges: core → hubs */}
+                {hubs.map((hub) => (
+                  <line
+                    key={`core-${hub.name}`}
+                    className="sk-e1 transition-opacity duration-300"
+                    x1={CX}
+                    y1={CY}
+                    x2={hub.x}
+                    y2={hub.y}
+                    stroke="var(--color-signal)"
+                    strokeWidth={1}
+                    style={{ opacity: dim(hub.name) ? 0.05 : 0.3 }}
+                  />
+                ))}
+                {/* edges: hub → items */}
+                {nodes.map((node) => {
+                  const hub = hubOf(node);
+                  return (
+                    <line
+                      key={`edge-${node.cluster}-${node.label}`}
+                      className="sk-e2 transition-opacity duration-300"
+                      x1={hub.x}
+                      y1={hub.y}
+                      x2={node.x}
+                      y2={node.y}
+                      stroke="#ffffff"
+                      strokeWidth={0.6}
+                      style={{ opacity: dim(node.cluster) ? 0.03 : 0.14 }}
+                    />
+                  );
+                })}
 
-          {/* hubs — outer g: entrance animation, inner g: hover dim (framer keeps
-              animated opacity inline, so dimming must live on a separate element) */}
-          {hubs.map((hub, i) => (
-            <motion.g
-              key={hub.name}
-              initial={reduced ? false : { scale: 0, opacity: 0 }}
-              whileInView={{ scale: 1, opacity: 1 }}
-              viewport={{ once: true, margin: "-10%" }}
-              transition={{ delay: 0.3 + i * 0.08, type: "spring", stiffness: 220, damping: 18 }}
-            >
-              <g
-                onMouseEnter={() => setActive(hub.name)}
-                className="cursor-pointer transition-opacity duration-300"
-                style={{ opacity: dim(hub.name) ? 0.12 : 1 }}
-                data-cursor
-              >
-                <circle cx={hub.x} cy={hub.y} r={18} fill="transparent" />
-                <circle cx={hub.x} cy={hub.y} r={7} fill="var(--color-coral)" />
-                <circle cx={hub.x} cy={hub.y} r={11} fill="none" stroke="var(--color-coral)" strokeWidth={0.8} opacity={0.5} />
-                <text
-                  x={hub.lx}
-                  y={hub.ly}
-                  textAnchor={hub.anchor}
-                  className="fill-coral font-mono uppercase"
-                  fontSize={12}
-                  letterSpacing={2}
-                  fontWeight={600}
-                >
-                  {hub.name}
-                </text>
-              </g>
-            </motion.g>
-          ))}
-
-          {/* item nodes — same entrance/dim split */}
-          {nodes.map((node, i) => (
-            <motion.g
-              key={`${node.cluster}-${node.label}`}
-              initial={reduced ? false : { opacity: 0, scale: 0.5 }}
-              whileInView={{ opacity: 1, scale: 1 }}
-              viewport={{ once: true, margin: "-10%" }}
-              transition={{ delay: 0.5 + i * 0.018, duration: 0.4 }}
-            >
-              <g
-                onMouseEnter={() => setActive(node.cluster)}
-                className="transition-opacity duration-300"
-                style={{ opacity: dim(node.cluster) ? 0.07 : 1 }}
-              >
-                <motion.g
-                  animate={reduced ? undefined : { y: [0, -3.5, 0] }}
-                  transition={{
-                    duration: 3 + (i % 5) * 0.6,
-                    repeat: Infinity,
-                    ease: "easeInOut",
-                    delay: (i % 7) * 0.4,
-                  }}
-                >
-                  <circle cx={node.x} cy={node.y} r={3.2} className="fill-ink" opacity={0.85} />
+                {/* core */}
+                <g className="sk-core">
+                  <circle cx={CX} cy={CY} r={34} fill="#060607" stroke="var(--color-signal)" strokeWidth={1.2} />
+                  <circle cx={CX} cy={CY} r={44} fill="none" stroke="#ffffff" strokeWidth={0.5} opacity={0.14} />
                   <text
-                    x={node.tx}
-                    y={node.ty}
-                    textAnchor={node.anchor}
-                    className="fill-muted font-mono"
-                    fontSize={11}
+                    x={CX}
+                    y={CY + 6}
+                    textAnchor="middle"
+                    className="sk-core-t"
+                    fill="var(--color-ink)"
+                    fontSize={17}
+                    fontWeight={600}
+                    letterSpacing={1.5}
                   >
-                    {node.label}
+                    {identity.initials}
                   </text>
-                </motion.g>
-              </g>
-            </motion.g>
-          ))}
-        </svg>
-      </div>
+                </g>
 
-      {/* ── mobile: chip grid ── */}
-      <div className="md:hidden">
-        <div className="space-y-8">
+                {/* hubs: the outer group flies out, the inner one dims on hover */}
+                {hubs.map((hub) => (
+                  <g key={hub.name} className="sk-hub">
+                    <g
+                      onMouseEnter={() => setActive(hub.name)}
+                      className="cursor-pointer transition-opacity duration-300"
+                      style={{ opacity: dim(hub.name) ? 0.12 : 1 }}
+                      data-focus={hub.name}
+                    >
+                      <circle cx={hub.x} cy={hub.y} r={20} fill="transparent" />
+                      <rect
+                        x={hub.x - 5}
+                        y={hub.y - 5}
+                        width={10}
+                        height={10}
+                        fill="var(--color-signal)"
+                        transform={`rotate(45 ${hub.x} ${hub.y})`}
+                      />
+                      <circle
+                        cx={hub.x}
+                        cy={hub.y}
+                        r={13}
+                        fill="none"
+                        stroke="var(--color-signal)"
+                        strokeWidth={0.7}
+                        opacity={0.45}
+                      />
+                      <text
+                        x={hub.lx}
+                        y={hub.ly}
+                        textAnchor={hub.anchor}
+                        fill="var(--color-signal)"
+                        fontSize={11.5}
+                        letterSpacing={2}
+                        style={{ textTransform: "uppercase" }}
+                      >
+                        {hub.name}
+                      </text>
+                    </g>
+                  </g>
+                ))}
+
+                {/* items: same split */}
+                {nodes.map((node) => (
+                  <g key={`${node.cluster}-${node.label}`} className="sk-node">
+                    <g
+                      onMouseEnter={() => setActive(node.cluster)}
+                      className="transition-opacity duration-300"
+                      style={{ opacity: dim(node.cluster) ? 0.07 : 1 }}
+                    >
+                      <circle cx={node.x} cy={node.y} r={2.8} fill="var(--color-ink)" opacity={0.85} />
+                      <text x={node.tx} y={node.ty} textAnchor={node.anchor} fill="var(--color-mute)" fontSize={11}>
+                        {node.label}
+                      </text>
+                    </g>
+                  </g>
+                ))}
+              </g>
+            </g>
+          </svg>
+        </div>
+
+        {/* mobile: chip lists */}
+        <div className="sk-list">
           {skills.clusters.map((cluster) => (
             <div key={cluster.name}>
-              <p className="mb-3 font-mono text-[11px] tracking-[0.22em] text-coral uppercase">
-                <span aria-hidden>◉ </span>
+              <p className="sk-name" data-sweep>
                 {cluster.name}
               </p>
-              <div className="flex flex-wrap gap-2">
+              <ul className="sk-chips">
                 {cluster.items.map((item) => (
-                  <span
-                    key={item}
-                    className="rounded-lg border border-line bg-panel px-3.5 py-2 font-mono text-[13px] text-ink"
-                  >
+                  <li key={item} className="chip">
                     {item}
-                  </span>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           ))}
         </div>

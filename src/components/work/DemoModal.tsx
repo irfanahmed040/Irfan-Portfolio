@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useScrollLock } from "@/lib/useScrollLock";
 
 export type Demo = {
   title: string;
@@ -16,14 +17,20 @@ export default function DemoModal({
   demo: Demo | null;
   onClose: () => void;
 }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useScrollLock(!!demo);
+
   useEffect(() => {
     if (!demo) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const opener = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
     window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
+    closeRef.current?.focus({ preventScroll: true });
     return () => {
       window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      opener?.focus?.({ preventScroll: true });
     };
   }, [demo, onClose]);
 
@@ -31,59 +38,46 @@ export default function DemoModal({
     <AnimatePresence>
       {demo && (
         <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[200] flex items-center justify-center bg-base/90 p-4 backdrop-blur-md md:p-10"
-          onClick={onClose}
+          className="dm"
+          data-lenis-prevent
           role="dialog"
           aria-modal="true"
           aria-label={`${demo.title} demo`}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.3 }}
+          onClick={onClose}
         >
           <motion.div
-            initial={{ scale: 0.94, y: 16 }}
-            animate={{ scale: 1, y: 0 }}
-            exit={{ scale: 0.94, y: 16 }}
-            transition={{ type: "spring", stiffness: 260, damping: 24 }}
-            className="w-full max-w-4xl overflow-hidden rounded-xl border border-line bg-panel"
+            className="dm-panel"
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            transition={{ duration: 0.5, ease: [0.2, 0.7, 0, 1] }}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* terminal-style title bar */}
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <div className="flex items-center gap-3">
-                <span className="flex gap-1.5" aria-hidden>
-                  <span className="size-2.5 rounded-full bg-coral/80" />
-                  <span className="size-2.5 rounded-full bg-muted/40" />
-                  <span className="size-2.5 rounded-full bg-muted/40" />
+            <div className="dm-bar">
+              <p>
+                <i aria-hidden="true" />
+                <span>
+                  {demo.kind === "audio" ? "Call" : "Demo"} — {demo.title}
                 </span>
-                <p className="font-mono text-xs text-muted">
-                  demo — {demo.title}
-                </p>
-              </div>
-              <button
-                onClick={onClose}
-                className="font-mono text-xs text-muted transition-colors hover:text-coral"
-              >
-                esc / close ✕
+              </p>
+              <button ref={closeRef} type="button" className="dm-close" onClick={onClose}>
+                Esc / close ✕
               </button>
             </div>
             {demo.kind === "audio" ? (
-              <div className="p-5">
-                <iframe
-                  src={demo.src}
-                  title={`${demo.title} demo`}
-                  allow="autoplay"
-                  className="h-24 w-full border-none"
-                />
+              <div className="dm-audio">
+                <iframe src={demo.src} title={`${demo.title} recording`} allow="autoplay" />
               </div>
             ) : (
-              <div className="relative aspect-video">
+              <div className="dm-video">
                 <iframe
                   src={demo.src}
                   title={`${demo.title} demo`}
-                  allow="autoplay"
-                  allowFullScreen
-                  className="absolute inset-0 size-full border-none"
+                  allow="autoplay; fullscreen"
                 />
               </div>
             )}

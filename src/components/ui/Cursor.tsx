@@ -1,86 +1,134 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import {
-  motion,
-  useMotionValue,
-  useSpring,
-  useReducedMotion,
-} from "framer-motion";
+import { useEffect, useRef } from "react";
+import { gsap } from "@/lib/gsap";
+import { stage } from "@/lib/stage";
 
-const INTERACTIVE = "a, button, [role='button'], input, textarea, [data-cursor]";
+const IDLE = 26;
+const PAD = 7;
+const TARGETS = "a, button, [data-focus]";
 
+/** The text a reader hears: skips aria-hidden copies (the rolling labels) and keeps a gap between parts. */
+function spokenText(el: HTMLElement) {
+  const parts: string[] = [];
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const hidden = n.parentElement?.closest<HTMLElement>('[aria-hidden="true"]');
+    if (hidden && hidden !== el && el.contains(hidden)) continue;
+    parts.push(n.textContent ?? "");
+  }
+  return parts.join(" ").replace(/\s+/g, " ");
+}
+
+function labelFor(el: HTMLElement) {
+  const raw = el.dataset.focus ?? el.getAttribute("aria-label") ?? spokenText(el);
+  return raw.replace(/[↗↓→]/g, "").trim().slice(0, 28);
+}
+
+/**
+ * Autofocus brackets: four corners that trail the pointer and snap around
+ * whatever is interactive, like a camera locking focus. Fine pointers only;
+ * every device still feeds the pointer position to the WebGL light.
+ */
 export default function Cursor() {
-  const reduced = useReducedMotion();
-  const [enabled, setEnabled] = useState(false);
-  const [hovering, setHovering] = useState(false);
-  const [pressed, setPressed] = useState(false);
-
-  const x = useMotionValue(-100);
-  const y = useMotionValue(-100);
-  const ringX = useSpring(x, { stiffness: 260, damping: 24, mass: 0.6 });
-  const ringY = useSpring(y, { stiffness: 260, damping: 24, mass: 0.6 });
-  const trailX = useSpring(x, { stiffness: 90, damping: 18, mass: 1 });
-  const trailY = useSpring(y, { stiffness: 90, damping: 18, mass: 1 });
+  const box = useRef<HTMLDivElement>(null);
+  const dot = useRef<HTMLDivElement>(null);
+  const tag = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    if (reduced) return;
-    const fine = window.matchMedia("(pointer: fine)");
-    if (!fine.matches) return;
-
-    setEnabled(true);
-    document.documentElement.classList.add("cursor-none-active");
-
-    const move = (e: MouseEvent) => {
-      x.set(e.clientX);
-      y.set(e.clientY);
-      const target = e.target as Element | null;
-      setHovering(!!target?.closest?.(INTERACTIVE));
+    const feed = (e: PointerEvent) => {
+      stage.pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      stage.pointer.y = 1 - (e.clientY / window.innerHeight) * 2;
     };
-    const down = () => setPressed(true);
-    const up = () => setPressed(false);
+    window.addEventListener("pointermove", feed, { passive: true });
 
-    window.addEventListener("mousemove", move, { passive: true });
-    window.addEventListener("mousedown", down);
-    window.addEventListener("mouseup", up);
+    const fine = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    const b = box.current;
+    const d = dot.current;
+    const t = tag.current;
+    if (!fine || !b || !d || !t) return () => window.removeEventListener("pointermove", feed);
+
+    const html = document.documentElement;
+    html.classList.add("has-cursor");
+
+    const xTo = gsap.quickTo(b, "x", { duration: 0.32, ease: "power3.out" });
+    const yTo = gsap.quickTo(b, "y", { duration: 0.32, ease: "power3.out" });
+    const wTo = gsap.quickTo(b, "width", { duration: 0.38, ease: "power3.out" });
+    const hTo = gsap.quickTo(b, "height", { duration: 0.38, ease: "power3.out" });
+    const dx = gsap.quickSetter(d, "x", "px");
+    const dy = gsap.quickSetter(d, "y", "px");
+
+    let mx = -100;
+    let my = -100;
+    let target: HTMLElement | null = null;
+
+    const place = () => {
+      if (target && target.isConnected) {
+        const r = target.getBoundingClientRect();
+        xTo(r.left - PAD);
+        yTo(r.top - PAD);
+        wTo(r.width + PAD * 2);
+        hTo(r.height + PAD * 2);
+      } else {
+        xTo(mx - IDLE / 2);
+        yTo(my - IDLE / 2);
+        wTo(IDLE);
+        hTo(IDLE);
+      }
+    };
+
+    const lock = (el: HTMLElement | null) => {
+      if (el === target) return;
+      target = el;
+      b.classList.toggle("is-locked", !!el);
+      t.textContent = el ? `AF · ${labelFor(el)}` : "";
+    };
+
+    const move = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      mx = e.clientX;
+      my = e.clientY;
+      dx(mx);
+      dy(my);
+      b.classList.add("is-on");
+      d.classList.add("is-on");
+      const hit = (e.target as Element | null)?.closest?.(TARGETS) as HTMLElement | null;
+      lock(hit && !hit.matches("[aria-disabled='true']") ? hit : null);
+      place();
+    };
+    const leave = () => {
+      b.classList.remove("is-on");
+      d.classList.remove("is-on");
+      lock(null);
+    };
+    // a locked target can move under a still pointer while the page scrolls
+    const follow = () => {
+      if (target) place();
+    };
+
+    window.addEventListener("pointermove", move, { passive: true });
+    document.documentElement.addEventListener("pointerleave", leave);
+    gsap.ticker.add(follow);
+
     return () => {
-      document.documentElement.classList.remove("cursor-none-active");
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mousedown", down);
-      window.removeEventListener("mouseup", up);
+      window.removeEventListener("pointermove", feed);
+      window.removeEventListener("pointermove", move);
+      document.documentElement.removeEventListener("pointerleave", leave);
+      gsap.ticker.remove(follow);
+      html.classList.remove("has-cursor");
     };
-  }, [reduced, x, y]);
-
-  if (!enabled) return null;
+  }, []);
 
   return (
     <>
-      {/* soft trailing glow */}
-      <motion.div
-        aria-hidden
-        className="pointer-events-none fixed left-0 top-0 z-[9997] size-10 rounded-full bg-coral/20 blur-md"
-        style={{ x: trailX, y: trailY, translateX: "-50%", translateY: "-50%" }}
-      />
-      {/* morphing ring */}
-      <motion.div
-        aria-hidden
-        className="pointer-events-none fixed left-0 top-0 z-[9998] rounded-full border border-coral"
-        style={{ x: ringX, y: ringY, translateX: "-50%", translateY: "-50%" }}
-        animate={{
-          width: hovering ? 52 : 28,
-          height: hovering ? 52 : 28,
-          opacity: pressed ? 0.5 : 1,
-          backgroundColor: hovering ? "rgba(255,77,77,0.12)" : "rgba(255,77,77,0)",
-        }}
-        transition={{ type: "spring", stiffness: 320, damping: 22 }}
-      />
-      {/* core dot */}
-      <motion.div
-        aria-hidden
-        className="pointer-events-none fixed left-0 top-0 z-[9999] size-1.5 rounded-full bg-coral"
-        style={{ x, y, translateX: "-50%", translateY: "-50%" }}
-        animate={{ scale: pressed ? 2 : 1 }}
-      />
+      <div ref={box} className="af" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+        <i />
+        <span ref={tag} className="af-tag" />
+      </div>
+      <div ref={dot} className="af-dot" aria-hidden="true" />
     </>
   );
 }

@@ -1,128 +1,238 @@
 "use client";
 
 import { useRef } from "react";
-import {
-  motion,
-  useMotionValue,
-  useMotionTemplate,
-  useSpring,
-  useReducedMotion,
-} from "framer-motion";
 import { timeline } from "@/data/profile";
-import SectionHeading from "@/components/ui/SectionHeading";
+import { gsap, useGSAP, ScrollTrigger, MQ } from "@/lib/gsap";
+import { hudNote } from "@/lib/hud";
+import SectionHead from "@/components/ui/SectionHead";
 
-function TimelineCard({ job }: { job: (typeof timeline)[number] }) {
-  const reduced = useReducedMotion();
-  const ref = useRef<HTMLDivElement>(null);
+const pad = (n: number) => String(n).padStart(2, "0");
 
-  // cursor-tracking spotlight + tilt
-  const mx = useMotionValue(-400);
-  const my = useMotionValue(-400);
-  const rx = useSpring(useMotionValue(0), { stiffness: 150, damping: 18 });
-  const ry = useSpring(useMotionValue(0), { stiffness: 150, damping: 18 });
-  const spotlight = useMotionTemplate`radial-gradient(560px circle at ${mx}px ${my}px, rgba(255,77,77,0.09), transparent 65%)`;
-  const borderGlow = useMotionTemplate`radial-gradient(280px circle at ${mx}px ${my}px, rgba(255,77,77,0.55), transparent 70%)`;
-
-  const onMove = (e: React.MouseEvent) => {
-    if (reduced || !ref.current) return;
-    const rect = ref.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    mx.set(x);
-    my.set(y);
-    ry.set((x / rect.width - 0.5) * 3);
-    rx.set(-(y / rect.height - 0.5) * 3);
-  };
-
-  const onLeave = () => {
-    mx.set(-400);
-    my.set(-400);
-    rx.set(0);
-    ry.set(0);
-  };
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 30 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: "-10%" }}
-      transition={{ duration: 0.6 }}
-      style={{ perspective: 1400 }}
-    >
-      <motion.div
-        ref={ref}
-        onMouseMove={onMove}
-        onMouseLeave={onLeave}
-        style={{ rotateX: rx, rotateY: ry }}
-        className="group relative overflow-hidden rounded-2xl border border-line bg-panel"
-      >
-        {/* cursor spotlight */}
-        <motion.div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-          style={{ background: spotlight }}
-        />
-        {/* border glow that follows the cursor */}
-        <motion.div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-          style={{
-            background: borderGlow,
-            WebkitMask:
-              "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
-            WebkitMaskComposite: "xor",
-            maskComposite: "exclude",
-            padding: "1px",
-          }}
-        />
-
-        <div className="relative p-8 md:p-12">
-          <p className="font-mono text-xs tracking-[0.22em] text-coral uppercase">
-            {job.period}
-          </p>
-
-          <h3 className="mt-5 font-display text-3xl font-semibold tracking-tight text-ink md:text-5xl">
-            {job.title}
-          </h3>
-          <p className="mt-2 font-mono text-sm text-muted">{job.org}</p>
-
-          <ul className="mt-8 max-w-3xl space-y-3">
-            {job.points.map((pt) => (
-              <li
-                key={pt}
-                className="flex gap-3 text-[0.95rem] leading-relaxed text-ink/80"
-              >
-                <span className="mt-0.5 shrink-0 font-mono text-coral">—</span>
-                {pt}
-              </li>
-            ))}
-          </ul>
-
-          <div className="mt-8 flex flex-wrap gap-2">
-            {job.tags.map((f) => (
-              <span
-                key={f}
-                className="rounded-md border border-line bg-panel-2 px-3 py-1.5 font-mono text-xs text-muted transition-colors group-hover:border-coral/25"
-              >
-                {f}
-              </span>
-            ))}
-          </div>
-        </div>
-      </motion.div>
-    </motion.div>
+/** The parts of a role card, in the order they arrive. */
+function partsOf(item: HTMLElement) {
+  return Array.from(
+    item.querySelectorAll<HTMLElement>(
+      ".xp-fr, .xp-period, .xp-title, .xp-org, .xp-points > li, .xp-tags",
+    ),
   );
 }
 
+/**
+ * Experience. On a desktop screen the section pins and runs sideways like a
+ * strip of film: the title card falls behind, each role frame swings round
+ * as it passes the centre (as if the strip were wound on a reel), and a
+ * frame's lines slide in one after another as it arrives. Elsewhere it is a
+ * vertical timeline whose red line draws down as you scroll.
+ */
 export default function Timeline() {
-  return (
-    <section id="log" className="mx-auto max-w-6xl px-6 py-14 md:px-10 md:py-20">
-      <SectionHeading index="02" label="where the work happens" title="Experience" />
+  const root = useRef<HTMLElement>(null);
 
-      <div className="space-y-8">
-        {timeline.map((job) => (
-          <TimelineCard key={job.org + job.period} job={job} />
-        ))}
+  useGSAP(
+    () => {
+      const el = root.current!;
+      const view = el.querySelector<HTMLElement>(".xp-view")!;
+      const track = el.querySelector<HTMLElement>(".xp-track")!;
+      const head = el.querySelector<HTMLElement>(".xp-head")!;
+      const list = el.querySelector<HTMLElement>(".xp")!;
+      const fill = list.querySelector<HTMLElement>(".xp-fill")!;
+      const items = gsap.utils.toArray<HTMLElement>(".xp-item", list);
+      const total = pad(items.length);
+      hudNote(2, `01 / ${total}`);
+
+      const mm = gsap.matchMedia();
+      mm.add({ film: MQ.desktopTall, motion: MQ.motion }, (ctx) => {
+        const { film, motion } = ctx.conditions as { film: boolean; motion: boolean };
+        if (!motion) {
+          items.forEach((item) => item.classList.add("is-on"));
+          return;
+        }
+
+        if (film) {
+          // ---- the strip: pinned under the nav, the track runs right to left
+          const navH = () =>
+            parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--nav-h")) || 56;
+          const travel = () => Math.max(0, track.scrollWidth - view.clientWidth);
+          // the slate in the bottom bar names the frame nearest the centre
+          let shown = -1;
+          const slate = (p: number) => {
+            const x = -p * travel();
+            const mid = view.clientWidth / 2;
+            let best = 0;
+            items.forEach((it, i) => {
+              const d = (n: HTMLElement) => Math.abs(n.offsetLeft + n.offsetWidth / 2 + x - mid);
+              if (d(it) < d(items[best])) best = i;
+            });
+            if (best !== shown) {
+              shown = best;
+              hudNote(2, `${pad(best + 1)} / ${total}`);
+            }
+          };
+          const strip = gsap.to(track, {
+            x: () => -travel(),
+            ease: "none",
+            scrollTrigger: {
+              trigger: view,
+              start: () => `top ${navH()}px`,
+              end: () => `+=${Math.round(travel() * 1.15)}`,
+              pin: true,
+              scrub: 0.8,
+              invalidateOnRefresh: true,
+              refreshPriority: 1,
+              onUpdate: (self) => slate(self.progress),
+              onRefresh: (self) => {
+                shown = -1;
+                slate(self.progress);
+              },
+            },
+          });
+
+          // the title card falls behind the strip, turning away as it fades
+          gsap.to(head, {
+            x: () => travel() * 0.3,
+            rotationY: -26,
+            scale: 0.9,
+            opacity: 0,
+            transformPerspective: 1200,
+            transformOrigin: "0% 50%",
+            ease: "none",
+            scrollTrigger: {
+              trigger: view,
+              start: () => `top ${navH()}px`,
+              end: () => `+=${Math.round(travel() * 1.15 * 0.55)}`,
+              scrub: 0.8,
+              invalidateOnRefresh: true,
+            },
+          });
+
+          items.forEach((item, i) => {
+            const card = item.querySelector<HTMLElement>(".xp-card")!;
+            // each frame swings round as it passes the centre of the screen
+            gsap
+              .timeline({
+                scrollTrigger: {
+                  trigger: item,
+                  containerAnimation: strip,
+                  start: "left right",
+                  end: "right left",
+                  scrub: true,
+                },
+              })
+              .fromTo(
+                card,
+                { rotationY: 34, z: -260, opacity: 0.2, transformPerspective: 1500, transformOrigin: "50% 50%" },
+                { rotationY: 0, z: 0, opacity: 1, ease: "power2.out", duration: 1 },
+              )
+              .to(card, { rotationY: -34, z: -260, opacity: 0.2, ease: "power2.in", duration: 1 });
+
+            // its lines slide in one after another: the first frame as the
+            // section comes up, later frames as they come across
+            const parts = partsOf(item);
+            const st: ScrollTrigger.Vars =
+              i === 0
+                ? { trigger: view, start: "top 85%", end: () => `top ${navH() + 20}px`, scrub: 0.7 }
+                : { trigger: item, containerAnimation: strip, start: "left 100%", end: "left 45%", scrub: true };
+            gsap.fromTo(
+              parts,
+              { x: (k: number) => 140 + k * 55, opacity: 0 },
+              { x: 0, opacity: 1, ease: "power3.out", stagger: 0.07, scrollTrigger: st },
+            );
+
+          });
+          return;
+        }
+
+        // ---- vertical timeline: the red line draws down; each marker lights
+        // when its card reaches it, and the card slides in toward the line
+        gsap.fromTo(
+          fill,
+          { scaleY: 0 },
+          {
+            scaleY: 1,
+            ease: "none",
+            scrollTrigger: { trigger: list, start: "top 72%", end: "bottom 72%", scrub: 0.6 },
+          },
+        );
+        items.forEach((item, i) => {
+          ScrollTrigger.create({
+            trigger: item,
+            start: "top 72%",
+            onEnter: () => item.classList.add("is-on"),
+            onLeaveBack: () => item.classList.remove("is-on"),
+            onToggle: (self) => {
+              if (self.isActive) hudNote(2, `${pad(i + 1)} / ${total}`);
+            },
+          });
+          const card = item.querySelector<HTMLElement>(".xp-card")!;
+          gsap.fromTo(
+            card,
+            { x: 70, rotationY: -10, opacity: 0.15, transformPerspective: 1200, transformOrigin: "0% 50%" },
+            {
+              x: 0,
+              rotationY: 0,
+              opacity: 1,
+              ease: "power2.out",
+              scrollTrigger: { trigger: item, start: "top 94%", end: "top 60%", scrub: 0.6 },
+            },
+          );
+          gsap.fromTo(
+            partsOf(item),
+            { x: 40, opacity: 0 },
+            {
+              x: 0,
+              opacity: 1,
+              ease: "power2.out",
+              stagger: 0.06,
+              scrollTrigger: { trigger: item, start: "top 88%", end: "top 52%", scrub: 0.6 },
+            },
+          );
+        });
+      });
+    },
+    { scope: root },
+  );
+
+  return (
+    <section id="log" ref={root} className="sec xp-sec">
+      <div className="xp-view">
+        <div className="xp-track sec-in">
+          <div className="xp-head">
+            <SectionHead index="02" label="where the work happens" title="Experience" />
+          </div>
+
+          <ol className="xp">
+            <li className="xp-line" aria-hidden="true">
+              <i className="xp-fill" />
+            </li>
+            {timeline.map((job, i) => (
+              <li key={job.org + job.period} className="xp-item">
+                <span className="xp-node" aria-hidden="true" />
+                <span className="xp-fr" aria-hidden="true">
+                  FR {pad(i + 1)} / {pad(timeline.length)}
+                </span>
+                <article className="xp-card" data-spot>
+                  <p className="xp-period">{job.period}</p>
+                  <h3 className="xp-title">{job.title}</h3>
+                  <p className="xp-org">{job.org}</p>
+                  <ul className="xp-points">
+                    {job.points.map((pt) => (
+                      <li key={pt}>
+                        <span aria-hidden="true">—</span>
+                        {pt}
+                      </li>
+                    ))}
+                  </ul>
+                  <ul className="xp-tags">
+                    {job.tags.map((t) => (
+                      <li key={t} className="chip">
+                        {t}
+                      </li>
+                    ))}
+                  </ul>
+                </article>
+              </li>
+            ))}
+          </ol>
+        </div>
       </div>
     </section>
   );

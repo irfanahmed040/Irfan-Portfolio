@@ -1,28 +1,30 @@
-import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
-import localFont from "next/font/local";
+import type { Metadata, Viewport } from "next";
+import { Kalnia, Mona_Sans, Martian_Mono } from "next/font/google";
 import "./globals.css";
 import { identity } from "@/data/profile";
+import { introBootScript } from "@/lib/intro-boot";
+import SmoothScroll from "@/components/providers/SmoothScroll";
 
-const clash = localFont({
-  src: [
-    { path: "../fonts/ClashDisplay-500.woff2", weight: "500" },
-    { path: "../fonts/ClashDisplay-600.woff2", weight: "600" },
-    { path: "../fonts/ClashDisplay-700.woff2", weight: "700" },
-  ],
-  variable: "--font-clash",
+// display: a sharp, high-contrast serif with a width axis (title cards)
+const kalnia = Kalnia({
+  subsets: ["latin"],
+  axes: ["wdth"],
+  variable: "--font-kalnia",
   display: "swap",
 });
 
-const jetbrains = JetBrains_Mono({
+// text: a precise grotesk for reading
+const mona = Mona_Sans({
   subsets: ["latin"],
-  variable: "--font-jbmono",
+  axes: ["wdth"],
+  variable: "--font-mona",
   display: "swap",
 });
 
-const inter = Inter({
+// labels, slates and the HUD
+const martian = Martian_Mono({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-martian",
   display: "swap",
 });
 
@@ -43,7 +45,8 @@ export const metadata: Metadata = {
     "Hyderabad",
   ],
   authors: [{ name: identity.name }],
-  icons: { icon: "/favicon.png" },
+  // ?v= busts the old icon that browsers keep cached under the same URL
+  icons: { icon: [{ url: "/favicon.png?v=2", type: "image/png", sizes: "64x64" }] },
   openGraph: {
     title: `${identity.name} — AI Engineer`,
     description,
@@ -57,15 +60,25 @@ export const metadata: Metadata = {
   },
 };
 
+export const viewport: Viewport = {
+  themeColor: "#000000",
+  colorScheme: "dark",
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className="scheme-dark">
-      <body
-        className={`${clash.variable} ${jetbrains.variable} ${inter.variable} noise antialiased`}
-      >
-        {children}
+    <html
+      lang="en"
+      className={`${kalnia.variable} ${mona.variable} ${martian.variable}`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: introBootScript }} />
+      </head>
+      <body>
+        <SmoothScroll>{children}</SmoothScroll>
       </body>
     </html>
   );
