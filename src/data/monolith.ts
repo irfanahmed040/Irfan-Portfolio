@@ -3,9 +3,6 @@
  * profile.ts; this file only frames them (labels, scene names, ordering).
  */
 
-/** Hyderabad, for the title card. */
-export const COORDS = "17.385° N · 78.487° E";
-
 /** One shot per section, in page order. Index = scene id. */
 export const SCENES = [
   "SC.01 — Title",

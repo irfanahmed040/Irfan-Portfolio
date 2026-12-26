@@ -10,15 +10,6 @@ import { stage, type SceneId } from "@/lib/stage";
 import { emitScene, chromeTick } from "@/lib/nav";
 import Nav from "@/components/chrome/Nav";
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** frames at 24 fps → HH:MM:SS:FF */
-function timecode(f: number) {
-  const ff = f % 24;
-  const s = Math.floor(f / 24);
-  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}:${pad(ff)}`;
-}
-
 /**
  * The film frame around everything: two black bars that hold the nav and a
  * HUD. They open to 2.39:1 for the title shot and ease to thin bars as the
@@ -34,7 +25,6 @@ export default function Letterbox() {
       const top = el.querySelector<HTMLElement>(".bar-top")!;
       const bot = el.querySelector<HTMLElement>(".bar-bottom")!;
       const label = el.querySelector<HTMLElement>("[data-scene]")!;
-      const tc = el.querySelector<HTMLElement>("[data-tc]")!;
       const prog = el.querySelector<HTMLElement>("[data-prog]")!;
       const html = document.documentElement;
       const reduce = window.matchMedia(MQ.reduce).matches;
@@ -128,15 +118,7 @@ export default function Letterbox() {
       };
       window.addEventListener("resize", onResize);
 
-      const t0 = performance.now();
-      let last = -1;
       const tick = () => {
-        const f = Math.floor(((performance.now() - t0) / 1000) * 24);
-        // reduced motion: the clock holds still, the scroll gauge still reports
-        if (!reduce && f !== last) {
-          last = f;
-          tc.textContent = timecode(f);
-        }
         const max = document.documentElement.scrollHeight - window.innerHeight;
         prog.style.transform = `scaleX(${max > 0 ? Math.min(1, window.scrollY / max) : 0})`;
         chromeTick();
@@ -161,10 +143,6 @@ export default function Letterbox() {
 
       <div className="bar bar-bottom">
         <div className="hud" aria-hidden="true">
-          <span className="hud-rec">
-            <i />
-            <span data-tc>00:00:00:00</span>
-          </span>
           <span data-scene className="hud-scene">
             {SCENES[0]}
           </span>

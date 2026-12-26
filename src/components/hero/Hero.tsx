@@ -2,7 +2,6 @@
 
 import { useRef } from "react";
 import { identity } from "@/data/profile";
-import { COORDS } from "@/data/monolith";
 import { gsap, useGSAP, MQ } from "@/lib/gsap";
 import { finishIntro } from "@/lib/intro";
 import { heroBarPx } from "@/lib/frame";
@@ -462,9 +461,6 @@ export default function Hero() {
           <p data-copy>
             <i className="hero-dot" aria-hidden="true" />
             {identity.location} — open to the hard problems
-          </p>
-          <p data-copy className="hero-coords">
-            {COORDS}
           </p>
         </div>
 
