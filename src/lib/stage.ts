@@ -13,14 +13,18 @@ export const stage = {
   open: 0,
   /** hero scroll, 0..1 (pinned on tall desktops) */
   hero: 0,
-  /** the hero pin dives into the slab (tall desktop with WebGL) instead of turning it */
+  /** the hero pin turns the slab once (tall desktop with WebGL) */
   dive: false,
   /** set once the WebGL layer has drawn its first frame */
   ready: false,
+  /** this load opens with the flight through the slab (tall desktop with WebGL) */
+  flightIntro: false,
+  /** the cold-open flight through the slab, 0..1; the slab shows as it ends */
+  flight: 0,
+  /** every card of type for the run inside the slab is built and uploaded */
+  insideReady: false,
   /** cold-open hairline around the slab: 0..1 draws it, 1..2 fades it out */
   outline: 0,
-  /** smoothed page scroll speed in px/s (stretches the light inside the slab) */
-  speed: 0,
   /** current shot: 0 title, 1 about, 2 experience, 3 projects, 4 skills, 5 contact */
   scene: 0 as SceneId,
   /** copy of the hero name around the slab, which the glass shows through */
@@ -34,17 +38,18 @@ export const stage = {
   still: false,
 };
 
-/** Share of the hero pin the slab spends turning (one full revolution) before the dive. */
+/** Value of stage.hero at which the slab's turn is complete. */
 export const TURN_END = 0.3;
 
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 
-/** The turn, 0..1 over the start of the hero pin; 0 when there is no dive. */
+/** The turn, 0..1 over the hero pin; 0 when the pin does not turn the slab. */
 export function turnProgress() {
   return stage.dive ? clamp01(stage.hero / TURN_END) : 0;
 }
 
-/** The dive, 0..1 over the rest of the pin, after the turn; 0 when there is no dive. */
-export function diveProgress() {
-  return stage.dive ? clamp01((stage.hero - TURN_END) / (1 - TURN_END)) : 0;
+/** The cold-open flight is under way (the slab stays hidden while it runs). */
+export function flying() {
+  return stage.flight > 0 && stage.flight < 1;
 }
+

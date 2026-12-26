@@ -11,9 +11,10 @@ import {
   useFBO,
 } from "@react-three/drei";
 import { gsap } from "@/lib/gsap";
-import { stage, diveProgress, turnProgress } from "@/lib/stage";
+import { stage, turnProgress, flying } from "@/lib/stage";
 import { anchorBox, anchorOnScreen, clearAnchorCache } from "./anchors";
 import { buildWord, diveWords, type DiveWord } from "./words";
+import { FLIGHT_DISSOLVE, FLIGHT_END, FLIGHT_SECONDS, FLIGHT_SHOW, rushAt, travelAt } from "./flight";
 
 // 4 : 9 : 1 slab, scaled per shot to the height of its DOM anchor
 const W = 1;
@@ -23,19 +24,10 @@ const CAM_Z = 12;
 const FOV = 24;
 const TAN = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 
-// ---- the dive, as fractions of the pinned hero scroll (stage.hero)
-/** the slab is face-on and fills the frame; past this it is hidden */
-const FILLED = 0.34;
-/** black comes up over the glass between these */
-const VEIL_FROM = 0.26;
-/** the inside fades in from here */
-const INSIDE_FROM = 0.3;
-/** the light at the far end floods the frame from here to the cut */
-const EXIT_FROM = 0.86;
-/** how much wider the lens opens once inside, in degrees */
-const FOV_OPEN = 40;
-/** world units travelled through the inside over the whole run */
-const TRAVEL = 112;
+// ---- the flight through the slab (the cold open)
+/** how much wider the lens is than 24° at full speed, and in the cruise */
+const LENS_RUSH = 40;
+const LENS_CRUISE = 18;
 /** depth of the streak field; streaks wrap around it */
 const RANGE = 60;
 
@@ -145,8 +137,8 @@ function createBack() {
         -dist,
       );
       title.scale.set((r.w / vw) * fw, (r.h / vh) * fh, 1);
-      // the name only stands behind the glass in the title shot
-      title.visible = stage.scene === 0 && r.w > 0 && vw > 0 && vh > 0;
+      // the name stands behind the glass for as long as the slab is on screen
+      title.visible = r.w > 0 && vw > 0 && vh > 0;
 
       body.visible = slab.visible;
       body.position.copy(slab.position);
@@ -154,8 +146,7 @@ function createBack() {
       body.scale.copy(slab.scale);
       glow.quaternion.copy(slab.quaternion).invert().multiply(camera.quaternion);
 
-      // a steady light: no breathing, no flicker. It only heats up as the
-      // camera dives toward it, and that follows the scroll
+      // a steady light: no breathing, no flicker
       const b = 0.85 * open * (1 + 0.9 * heat);
       coreMat.color.setRGB(5.5 * b, 0.42 * b, 0.3 * b);
       glowMat.opacity = Math.min(0.6, 0.22 * b);
@@ -277,9 +268,9 @@ function Monolith() {
     const vw = size.width;
     const vh = size.height;
     const box = anchorBox();
-    const d = diveProgress();
-    // once the face fills the frame the camera is "inside": the slab goes
-    g.visible = anchorOnScreen(box, vh) && d < FILLED;
+    // the cold-open flight starts inside it: the slab only shows as the
+    // tunnel dissolves at the end of the flight
+    g.visible = anchorOnScreen(box, vh) && !(stage.flightIntro && stage.flight < FLIGHT_SHOW);
 
     if (g.visible && box) {
       const upp = (2 * CAM_Z * TAN) / vh; // world units per CSS px at z = 0
@@ -290,33 +281,23 @@ function Monolith() {
       let ry = -0.3 - 0.9 * (1 - open) + v.px * 0.07;
       let rx = 0.05 * (1 - open) - v.py * 0.03;
       let z = 0;
-      let heat = 0;
-      let sweep = 0;
+      const heat = 0;
+      const sweep = 0;
 
       if (stage.dive) {
-        // first the turn: one full revolution with the scroll, the name
-        // bending through the glass as it goes round, coming to rest square
-        // to the camera a little closer in (2π is the same pose as 0)
+        // the turn: half a revolution with the scroll, the name bending
+        // through the glass as it goes round, coming to rest square to the
+        // camera a little closer in. The slab reads the same from behind, so
+        // half a revolution looks like one full turn
         const tt = smooth(turnProgress());
         if (tt < 1) {
-          ry = ry * (1 - tt) + tt * Math.PI * 2;
+          ry = ry * (1 - tt) + tt * Math.PI;
           rx *= 1 - tt;
         } else {
-          ry = 0;
+          ry = Math.PI;
           rx = 0;
         }
-        const zTurn = 1.6 * tt;
-        // then the dive: it rushes at the camera until its face overfills
-        // the frame. It never reaches the near plane
-        const a = clamp01(d / FILLED);
-        const dist = Math.max(
-          0.6,
-          Math.min((W * sc) / (1.25 * 2 * TAN * camera.aspect), (H * sc) / (1.25 * 2 * TAN)),
-        );
-        const zMax = CAM_Z - dist - (D * sc) / 2;
-        z = zTurn + (zMax - zTurn) * a * a * a;
-        heat = smooth(a);
-        sweep = a * 1.6;
+        z = 1.6 * tt;
       } else {
         // phones and short screens: the slab turns edge-on as it scrolls away
         const h = smooth(clamp01(stage.hero));
@@ -334,24 +315,21 @@ function Monolith() {
       mat.envMapIntensity = 0.1 + 1.25 * open;
 
       // the studio turns a little with the pointer, so the strips glide
-      // across the glass; the cold open and the dive sweep them once more
+      // across the glass; the cold open sweeps them once more
       state.scene.environmentRotation.set(-v.py * 0.05, v.px * 0.2 - 1.1 * (1 - open) + sweep, 0);
 
       back.sync(camera, g, open, heat, vw, vh);
 
-      // the pen line around the face: traced once in the cold open, and lit
-      // again as the camera closes in, so the face reads against the black
+      // the pen line around the face, traced once in the cold open
       const o = stage.outline;
       const pen = o > 0 && o < 2 ? 0.8 * (o > 1 ? 1 - clamp01(o - 1) : 1) : 0;
-      const edge = stage.dive ? 0.55 * ramp(d, 0.03, 0.16) * (1 - ramp(d, VEIL_FROM - 0.04, FILLED)) : 0;
-      const on = pen > 0.001 || edge > 0.001;
+      const on = pen > 0.001;
       outline.left.visible = outline.right.visible = on;
       if (on) {
-        const drawn = edge > pen ? 1 : clamp01(o);
-        const n = Math.max(0, Math.floor(drawn * outline.count));
+        const n = Math.max(0, Math.floor(clamp01(o) * outline.count));
         outline.left.geometry.setDrawRange(0, n);
         outline.right.geometry.setDrawRange(0, n);
-        outline.mat.opacity = Math.max(pen, edge);
+        outline.mat.opacity = pen;
       }
 
       back.title(stage.glass, stage.glassVersion);
@@ -505,8 +483,8 @@ type Placed = DiveWord & { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial };
 
 /**
  * Inside the monolith: black, hairlines of light streaming past, and the
- * work itself (project titles, the stack) flying by. Everything is a pure
- * function of scroll: stop scrolling and the shot holds still.
+ * work itself (project titles, the stack) flying by. It is the cold open:
+ * a pure function of stage.flight, which the hero runs on a clock.
  */
 function Inside({ low }: { low: boolean }) {
   const group = useRef<THREE.Group>(null!);
@@ -544,17 +522,7 @@ function Inside({ low }: { low: boolean }) {
     const hot = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), hotMat);
     hot.renderOrder = 25;
 
-    const flashMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0,
-      depthTest: false,
-      depthWrite: false,
-    });
-    const flash = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), flashMat);
-    flash.renderOrder = 30;
-
-    return { veil, veilMat, streaks, far, farMat, hot, hotMat, flash, flashMat, glow };
+    return { veil, veilMat, streaks, far, farMat, hot, hotMat, glow };
   }, [low]);
 
   const words = useRef<{ list: DiveWord[]; placed: Placed[]; fonts: boolean }>({
@@ -586,21 +554,26 @@ function Inside({ low }: { low: boolean }) {
       parts.farMat.dispose();
       parts.hot.geometry.dispose();
       parts.hotMat.dispose();
-      parts.flash.geometry.dispose();
-      parts.flashMat.dispose();
       parts.glow.dispose();
     };
   }, [parts]);
 
-  useFrame((state) => {
-    const g = group.current;
-    const d = diveProgress();
+  const flown = useRef({ travel: 0, pace: 0 });
 
-    // build the word cards two per frame once the fonts are in and the cold
-    // open is over, and upload them now, so nothing stalls mid-dive
+  useFrame((state, dt) => {
+    const g = group.current;
+    // the cold open flies the inside on a clock: fast in, a slow cruise while
+    // the titles pass, fast out, then the tunnel dissolves over the slab
+    const fly = flying();
+    const t = stage.flight * FLIGHT_SECONDS;
+
+    // build the word cards two per frame once the fonts are in, during the
+    // loader of a cold open that flies, and upload them now, so nothing
+    // stalls mid-flight
     const w = words.current;
-    const idle = document.documentElement.dataset.intro !== "run";
-    if (stage.dive && idle && w.fonts && w.placed.length < w.list.length) {
+    const build = stage.flightIntro;
+    if (build && w.fonts && w.placed.length >= w.list.length) stage.insideReady = true;
+    if (build && w.fonts && w.placed.length < w.list.length) {
       for (let n = 0; n < 2 && w.placed.length < w.list.length; n++) {
         const spec = w.list[w.placed.length];
         const tex = buildWord(spec);
@@ -629,80 +602,81 @@ function Inside({ low }: { low: boolean }) {
       }
     }
 
-    // the lens opens once the glass is gone; it is back at 24° before the
-    // slab can show again, so the slab always lines up with its anchor
-    const fov = FOV + FOV_OPEN * ramp(d, FILLED - 0.01, FILLED + 0.14);
+    // the lens opens wide as the frame opens, narrows for the cruise so the
+    // titles read larger, opens again on the way out, and is back at 24° as
+    // the slab shows, so the slab lines up with its anchor
+    const rush = fly ? rushAt(t) : 0;
+    const lens = fly
+      ? ramp(t, 0, 0.35) * (1 - ramp(t, FLIGHT_SECONDS - 0.75, FLIGHT_SECONDS - 0.1))
+      : 0;
+    const fov = FOV + lens * (LENS_CRUISE + (LENS_RUSH - LENS_CRUISE) * rush);
     if (Math.abs(camera.fov - fov) > 1e-4) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
 
-    const veil = ramp(d, VEIL_FROM, FILLED);
-    // only in the title shot: the cut to About swaps the scene while the
-    // frame is shut, and the canvas must be clear when the bars open
-    g.visible = stage.dive && d > VEIL_FROM && stage.scene === 0;
+    // only in the title shot, and only while flying
+    g.visible = fly && stage.scene === 0;
     if (!g.visible) return;
 
     g.position.copy(camera.position);
     g.quaternion.copy(camera.quaternion);
 
-    // frustum size one unit ahead, for the screen-filling planes
+    // the tunnel fades in as the frame opens and dissolves at the end, over
+    // the slab turning in beneath it: no flash, no cut
+    const inside = ramp(t, 0, 0.3);
+    const land = ramp(t, FLIGHT_SECONDS - FLIGHT_DISSOLVE, FLIGHT_SECONDS);
+    const shown = inside * (1 - land);
+    const travel = travelAt(t);
+
+    // frustum size one unit ahead, for the screen-filling veil
     const fh = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     const fw = fh * camera.aspect;
     parts.veil.position.set(0, 0, -1);
     parts.veil.scale.set(fw * 1.3, fh * 1.3, 1);
-    parts.veilMat.opacity = veil;
+    parts.veilMat.opacity = 1 - land;
 
-    const inside = ramp(d, INSIDE_FROM, FILLED + 0.06);
-    const t = clamp01((d - FILLED) / (1 - FILLED));
-    const exit = ramp(d, EXIT_FROM, 1);
-    // a touch faster at the very end, as the light pulls you out
-    const travel = TRAVEL * (0.9 * t + 0.1 * t * t * t);
+    // the streaks stretch with the flight's own pace, smoothed so they swell
+    // and settle with the speed
+    const f = flown.current;
+    const step = dt > 0 ? Math.abs(travel - f.travel) / Math.min(dt, 0.05) : 0;
+    f.travel = travel;
+    f.pace += (Math.min(3, step / 22) - f.pace) * 0.2;
 
     const u = parts.streaks.mat.uniforms;
     u.uTravel.value = travel;
-    u.uStretch.value = Math.min(2.4, stage.speed / 1600) + exit * 2.2;
-    u.uAlpha.value = inside * (0.75 + 0.5 * exit);
+    u.uStretch.value = f.pace;
+    u.uAlpha.value = shown * (0.7 + 0.3 * rush);
     u.uWidth.value = 1.1 * dpr;
     (u.uRes.value as THREE.Vector2).set(size.width * dpr, size.height * dpr);
 
     for (const p of words.current.placed) {
       const z = p.z + travel;
       const ahead = -z;
-      const a =
-        inside *
-        (1 - exit) *
-        ramp(ahead, 34, 21) *
-        (1 - ramp(ahead, 2.6, 0.7)) *
-        p.alpha;
       // ramp(x, a, b) with a > b reads as "fades in as x falls from a to b"
+      const a = shown * ramp(ahead, 30, 18) * (1 - ramp(ahead, 2.6, 0.7)) * p.alpha;
       p.mat.opacity = a;
       p.mesh.visible = a > 0.002 && ahead > 0.3;
       p.mesh.position.set(p.x, p.y, z);
     }
 
-    // the far end: a slit of light that grows until it takes the frame
-    const farZ = -(TRAVEL + 6) + travel;
-    const fa = inside * ramp(d, FILLED + 0.1, 1);
+    // the far end: a red slit that grows as the run goes on and fades where
+    // the slab's own red core comes up
+    const farZ = -(FLIGHT_END + 8) + travel;
+    const fa = shown * ramp(t, 1, FLIGHT_SECONDS - FLIGHT_DISSOLVE);
     parts.far.position.set(0, 0, farZ);
     parts.far.scale.set(7.5, 11, 1);
-    parts.farMat.opacity = 0.5 * fa + 0.5 * exit;
+    parts.farMat.opacity = 0.55 * fa;
     parts.hot.position.set(0, 0, farZ + 0.01);
-    parts.hot.scale.set(1.6 + 4 * exit, 3.6 + 6 * exit, 1);
-    parts.hotMat.opacity = 0.25 * fa + 0.75 * exit;
-
-    parts.flash.position.set(0, 0, -0.9);
-    parts.flash.scale.set(fw * 1.3, fh * 1.3, 1);
-    parts.flashMat.opacity = 0.9 * ramp(d, 0.95, 1);
+    parts.hot.scale.set(1.6, 3.6, 1);
+    parts.hotMat.opacity = 0.3 * fa;
   });
-
   return (
     <group ref={group} visible={false}>
       <primitive object={parts.veil} />
       <primitive object={parts.streaks.mesh} />
       <primitive object={parts.far} />
       <primitive object={parts.hot} />
-      <primitive object={parts.flash} />
     </group>
   );
 }
@@ -769,23 +743,12 @@ export default function Scene() {
     let lastW = 0;
     let lastH = 0;
     let lastGlass = -1;
-    let speedY = window.scrollY;
-    let speedT = performance.now();
     const tick = () => {
-      // page speed, smoothed: it stretches the light inside the slab
-      const now = performance.now();
       const sy = window.scrollY;
-      const inst = (Math.abs(sy - speedY) / Math.max(1, now - speedT)) * 1000;
-      stage.speed += (inst - stage.speed) * 0.18;
-      speedY = sy;
-      speedT = now;
-
       const vh = window.innerHeight;
-      // live while the slab is near the screen, and while the dive still
-      // fills it: the scrub runs on after the hero scrolls away (or after a
-      // jump straight past it), so drawing must go on until the cut
-      const d = diveProgress();
-      const live = stage.scene === 0 && (anchorOnScreen(anchorBox(), vh) || d > VEIL_FROM);
+      // live while the slab is near the screen, and through the cold-open
+      // flight; the slab scrolls away on its own, with nothing to hide it
+      const live = anchorOnScreen(anchorBox(), vh) || flying();
       if (!live) {
         if (hidden > 1) return; // two more frames clear the canvas, then rest
         hidden += 1;

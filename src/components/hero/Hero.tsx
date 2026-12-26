@@ -8,6 +8,7 @@ import { finishIntro } from "@/lib/intro";
 import { heroBarPx } from "@/lib/frame";
 import { stage, TURN_END } from "@/lib/stage";
 import { webglAvailable } from "@/lib/webgl";
+import { FLIGHT_DISSOLVE, FLIGHT_SECONDS } from "@/components/stage/flight";
 import Roll from "@/components/ui/Roll";
 
 const STRETCH: [number, CanvasFontStretch][] = [
@@ -260,6 +261,11 @@ export default function Hero() {
 
         stage.open = 0;
         stage.outline = 0;
+        // tall desktops with WebGL open by flying through the slab; the
+        // words for the run inside are built while the counter runs
+        const canFly = window.matchMedia(MQ.desktopTall).matches && webglAvailable();
+        stage.flightIntro = canFly;
+        stage.flight = 0;
         gsap.set(name, { "--sweep": 0 });
         gsap.set(copy, { opacity: 0, y: 16 });
         gsap.set(chrome, { opacity: 0 });
@@ -275,6 +281,11 @@ export default function Hero() {
           skipOn.forEach((e) => window.removeEventListener(e, onSkip));
           finishIntro();
         };
+        // the slab shows again once the flight has landed (or was skipped)
+        const landed = () => {
+          stage.flight = 1;
+          stage.flightIntro = false;
+        };
 
         // 1 — loading: a counter, and the core drawn as a single red line
         const load = gsap
@@ -285,7 +296,8 @@ export default function Hero() {
 
         // 2 — the frame opens on the glass: a seam of light, the bars part,
         // a pen line traces the slab, the core moves inside it, the name lights
-        const reveal = gsap
+        const classic = () =>
+          gsap
           .timeline({ paused: true })
           .to(count, { v: 100, duration: 0.3, ease: "power1.out", onUpdate: writeCount }, 0)
           .fromTo(seam, { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.75, ease: "expo.inOut" }, 0.05)
@@ -302,6 +314,34 @@ export default function Hero() {
           // scroll comes back while the last of the light settles
           .call(finish, [], 1.5);
 
+        // 2 (flight) — the frame opens already inside the slab: light streaks
+        // past, slowing so the project titles can be read, then rushing on;
+        // the tunnel dissolves over the slab as it turns in where the title
+        // will stand. No flash: the tunnel and the slab overlap
+        const FLY_AT = 0.35;
+        const LAND = FLY_AT + FLIGHT_SECONDS;
+        const SHOW = LAND - FLIGHT_DISSOLVE;
+        const flight = () =>
+          gsap
+            .timeline({ paused: true })
+            .to(count, { v: 100, duration: 0.3, ease: "power1.out", onUpdate: writeCount }, 0)
+            .fromTo(seam, { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.75, ease: "expo.inOut" }, 0.05)
+            .to(ldMeta, { opacity: 0, duration: 0.35, ease: "power1.out" }, 0.3)
+            // the speed profile lives in the flight itself: here it runs on a clock
+            .to(stage, { flight: 1, duration: FLIGHT_SECONDS, ease: "none" }, FLY_AT)
+            .to(bars, { height: () => heroBarPx(), duration: 1.25, ease: "expo.inOut" }, 0.45)
+            .to(seam, { opacity: 0, duration: 0.45, ease: "power1.out" }, 0.7)
+            .to(ldCore, { opacity: 0, scaleY: 0.2, duration: 0.6, ease: "power2.in" }, 0.6)
+            .to(stage, { open: 1, duration: 1.9, ease: "power2.out" }, SHOW)
+            .call(landed, [], LAND)
+            .to(stage, { outline: 1, duration: 0.8, ease: "power2.inOut" }, SHOW + 0.15)
+            .to(stage, { outline: 2, duration: 0.7, ease: "power1.in" }, SHOW + 1)
+            .to(name, { "--sweep": 1, duration: 1.4, ease: "power2.inOut", onUpdate: markDirty }, LAND + 0.1)
+            .to(copy, { opacity: 1, y: 0, duration: 1, stagger: 0.07, ease: "expo.out" }, LAND + 0.45)
+            .to(chrome, { opacity: 1, duration: 0.8, ease: "power1.out" }, LAND + 0.55)
+            .call(finish, [], LAND + 0.3);
+        let reveal: gsap.core.Timeline | null = null;
+
         // hold on the red line until the glass has drawn once (a cold load
         // can bring the 3D after the type), but never for long
         const t0 = performance.now();
@@ -311,25 +351,34 @@ export default function Hero() {
           if (started) return;
           started = true;
           gsap.ticker.remove(wait);
-          reveal.play(0);
+          // fly only if the glass and the words are really there; a slow load
+          // falls back to the plain reveal, and the slab is shown again
+          const fly = canFly && stage.ready && stage.insideReady;
+          if (!fly) landed();
+          reveal = (fly ? flight : classic)().play(0);
         };
         const wait = () => {
           if (load.progress() < 1) return;
-          if (!needGlass || stage.ready || performance.now() - t0 > 2600) go();
+          const waited = performance.now() - t0;
+          if (canFly && !(stage.ready && stage.insideReady) && waited < 2600) return;
+          if (!needGlass || stage.ready || waited > 2600) go();
         };
         gsap.ticker.add(wait);
 
         skip = () => {
           load.progress(1);
           go();
-          reveal.progress(1);
+          reveal?.progress(1);
+          landed();
           finish();
         };
         skipOn.forEach((e) => window.addEventListener(e, onSkip, { passive: true }));
         cleanups.push(() => {
           gsap.ticker.remove(wait);
           load.kill();
-          reveal.kill();
+          reveal?.kill();
+          stage.flightIntro = false;
+          stage.flight = 0;
         });
       } else if (mode === "skip") {
         stage.open = 0;
@@ -344,9 +393,10 @@ export default function Hero() {
         stage.open = 1;
       }
 
-      // ---- scroll. Tall desktops with WebGL dive into the slab: the pin
-      // holds the title while the camera goes in, through, and out into the
-      // cut. Everywhere else the slab simply turns away as the page scrolls.
+      // ---- scroll. Tall desktops with WebGL hold the title while the slab
+      // makes one turn, then let it go into the cut to About (the flight
+      // through the slab is the cold open now, not a scroll). Everywhere else
+      // the slab simply turns away as the page scrolls.
       const mm = gsap.matchMedia();
       mm.add({ tall: MQ.desktopTall, motion: MQ.motion }, (ctx) => {
         const { tall, motion } = ctx.conditions as { tall: boolean; motion: boolean };
@@ -361,18 +411,19 @@ export default function Hero() {
               scrollTrigger: {
                 trigger: root.current,
                 start: "top top",
-                end: "+=320%",
+                end: "+=150%",
                 pin: true,
                 scrub: 0.8,
                 refreshPriority: 1,
               },
             })
-            .to(stage, { hero: 1, duration: 1 }, 0)
-            // the rest of the title card clears first; the name stays through
-            // the turn (it bends through the glass as the slab goes round) and
-            // clears before the glass grows past the area its copy is drawn for
-            .to(out, { opacity: 0, y: -20, duration: 0.1, stagger: 0.012, ease: "power2.in" }, 0)
-            .to(name, { scale: 1.1, opacity: 0, duration: 0.08, ease: "power1.in" }, TURN_END - 0.02);
+            // the turn takes most of the pin; the rest holds the slab square
+            // to the camera before the page moves on
+            .to(stage, { hero: TURN_END, duration: 0.8 }, 0)
+            // the rest of the title card clears first; the name stays, bending
+            // through the glass as the slab goes round
+            .to(out, { opacity: 0, y: -20, duration: 0.22, stagger: 0.025, ease: "power2.in" }, 0)
+            .to(name, { scale: 1.04, duration: 0.2, ease: "power1.inOut" }, 0.8);
         } else {
           gsap
             .timeline({

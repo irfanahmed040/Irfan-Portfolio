@@ -16,7 +16,9 @@ export type DiveWord = {
 };
 
 /** Gap between project titles along the run. */
-const SPACING = 12;
+export const SPACING = 8;
+/** How far ahead the first title is when the run starts at travel 0. */
+export const FIRST_TITLE_AHEAD = 14;
 
 /**
  * The work, in the order it flies past: every project title, and between
@@ -32,7 +34,7 @@ export function diveWords(): DiveWord[] {
   const list: DiveWord[] = [];
   let side = 1;
   projects.forEach((p, i) => {
-    const z = -14 - i * SPACING;
+    const z = -FIRST_TITLE_AHEAD - i * SPACING;
     list.push({
       text: p.title,
       kind: "title",

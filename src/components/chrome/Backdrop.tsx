@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import { gsap, useGSAP, MQ, rand } from "@/lib/gsap";
-import { stage, diveProgress } from "@/lib/stage";
+import { stage, flying } from "@/lib/stage";
 
 const FINE = "(hover: hover) and (pointer: fine)";
 
@@ -303,8 +303,8 @@ export default function Backdrop() {
           },
         });
       }
-      // the dive covers the screen: nothing to draw behind it
-      if (stage.scene === 0 && stage.dive && diveProgress() > 0.32) return;
+      // the flight covers the screen: nothing to draw behind it
+      if (stage.scene === 0 && flying()) return;
 
       let moving = false;
       if (!reduce) {
